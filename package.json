@@ -1,0 +1,15 @@
+{
+  "name": "airlock",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Use cloud AI without handing it your secrets. Firebase AI Logic hybrid inference with Gemini Nano as a privacy router.",
+  "license": "Apache-2.0",
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "serve": "npx --yes firebase-tools emulators:start --only hosting",
+    "token": "node scripts/set-token.mjs",
+    "deploy": "npx --yes firebase-tools deploy --only hosting,remoteconfig",
+    "test": "node --test tests/*.test.mjs"
+  }
+}

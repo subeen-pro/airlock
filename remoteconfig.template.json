@@ -1,0 +1,29 @@
+{
+  "parameters": {
+    "policy_name": {
+      "defaultValue": { "value": "Airlock demo policy" },
+      "description": "Name of the organization policy shown in the header.",
+      "valueType": "STRING"
+    },
+    "seal_threshold": {
+      "defaultValue": { "value": "SECRET" },
+      "description": "Content at or above this sensitivity (PUBLIC, INTERNAL, CONFIDENTIAL, SECRET) never leaves the device.",
+      "valueType": "STRING"
+    },
+    "heavy_chars": {
+      "defaultValue": { "value": "1200" },
+      "description": "Inputs longer than this prefer the cloud model (masked).",
+      "valueType": "NUMBER"
+    },
+    "cloud_model": {
+      "defaultValue": { "value": "" },
+      "description": "Optional cloud Gemini model name. Empty uses the Firebase AI Logic default.",
+      "valueType": "STRING"
+    },
+    "allow_lite_shield": {
+      "defaultValue": { "value": "true" },
+      "description": "Allow masked cloud inference with the rule-based shield in browsers without Gemini Nano.",
+      "valueType": "BOOLEAN"
+    }
+  }
+}
