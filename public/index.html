@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Airlock: use cloud AI without handing it your secrets</title>
+  <meta name="description" content="Airlock masks secrets and personal data on your device with Gemini Nano, decides where each AI task may run, and restores the real values locally.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='3' width='26' height='26' rx='7' fill='%231A2230'/%3E%3Crect x='9' y='9' width='6' height='14' rx='2' fill='%230F7B6C'/%3E%3Crect x='17' y='9' width='6' height='14' rx='2' fill='%234457D9'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,300..800&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "firebase/app": "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js",
+      "firebase/ai": "https://www.gstatic.com/firebasejs/13.4.0/firebase-ai.js",
+      "firebase/app-check": "https://www.gstatic.com/firebasejs/13.4.0/firebase-app-check.js",
+      "firebase/remote-config": "https://www.gstatic.com/firebasejs/13.4.0/firebase-remote-config.js"
+    }
+  }
+  </script>
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="3" width="26" height="26" rx="7"/><rect class="d" x="9" y="9" width="6" height="14" rx="2"/><rect class="c" x="17" y="9" width="6" height="14" rx="2"/></svg>
+      <div>
+        <h1>Airlock</h1>
+        <p class="tagline">Use cloud AI without handing it your secrets.</p>
+      </div>
+    </div>
+    <ul class="status" aria-label="System status">
+      <li id="st-device" data-tone="idle"><span class="dot"></span><span class="txt">Gemini Nano: checking</span></li>
+      <li id="st-net" data-tone="idle"><span class="dot"></span><span class="txt">Network</span></li>
+      <li id="st-policy" data-tone="idle"><span class="dot"></span><span class="txt">Policy loading</span></li>
+    </ul>
+    <button id="btn-prepare" class="btn ghost" type="button">Prepare on-device model</button>
+  </header>
+
+  <div id="setup-banner" class="banner" hidden>
+    Add your Firebase config to <code>public/js/config.js</code> to run Airlock. The setup steps are in the README.
+  </div>
+
+  <div id="token-box" class="banner token" hidden>
+    <p><strong>One-time setup:</strong> register this App Check debug token, then reload the page.</p>
+    <div class="token-row"><code id="token-value"></code><button id="token-copy" class="btn ghost small" type="button">Copy</button><a id="token-link" class="btn ghost small" target="_blank" rel="noopener">Open App Check</a></div>
+    <p class="hint">In App Check > Apps, open the menu next to your web app, then Manage debug tokens. To use it on the hosted site too, paste it into <code>APP_CHECK.debugToken</code> in <code>public/js/config.js</code> and deploy again.</p>
+  </div>
+
+  <main class="lock">
+    <!-- Inside: this device -->
+    <section class="zone device" aria-labelledby="h-device">
+      <h2 id="h-device"><span class="side">Inside</span> This device</h2>
+
+      <div class="tabs" role="tablist" aria-label="Input type">
+        <button role="tab" id="tab-text" aria-selected="true" aria-controls="pane-text">Text</button>
+        <button role="tab" id="tab-image" aria-selected="false" aria-controls="pane-image">Screenshot</button>
+      </div>
+
+      <div id="pane-text" role="tabpanel" aria-labelledby="tab-text">
+        <label class="sr" for="input">Text to send through Airlock</label>
+        <textarea id="input" spellcheck="false" placeholder="Paste an email, a log, meeting notes… anything you would normally paste into a chatbot."></textarea>
+        <div class="samples" aria-label="Try a sample">
+          <span>Try:</span>
+        </div>
+      </div>
+
+      <div id="pane-image" role="tabpanel" aria-labelledby="tab-image" hidden>
+        <label class="drop" id="drop">
+          <input id="file" type="file" accept="image/png,image/jpeg,image/webp" class="sr">
+          <img id="preview" alt="" hidden>
+          <span id="drop-hint">Drop a screenshot or click to choose one.<br><small>It is read by Gemini Nano on this device and never uploaded.</small></span>
+        </label>
+        <div class="samples"><span>Try:</span><button type="button" id="btn-sample-shot">Team chat screenshot</button></div>
+      </div>
+
+      <fieldset class="field">
+        <legend>What should the AI do?</legend>
+        <div class="chips" id="tasks"></div>
+        <input id="custom" type="text" placeholder="Describe the task…" hidden>
+      </fieldset>
+
+      <fieldset class="field">
+        <legend>Where may it run?</legend>
+        <div class="seg" id="route-mode">
+          <label><input type="radio" name="mode" value="auto" checked><span>Let Airlock decide</span></label>
+          <label><input type="radio" name="mode" value="sealed"><span>This device only</span></label>
+          <label><input type="radio" name="mode" value="cloud"><span>Cloud allowed</span></label>
+        </div>
+      </fieldset>
+
+      <button id="btn-run" class="btn primary" type="button">Send through Airlock</button>
+    </section>
+
+    <!-- The chamber -->
+    <section class="zone chamber" aria-labelledby="h-chamber">
+      <h2 id="h-chamber">Airlock</h2>
+      <ol class="stages" id="stages">
+        <li data-stage="scan"><b>Scan</b><span>Gemini Nano finds sensitive values</span></li>
+        <li data-stage="mask"><b>Mask</b><span>Real values swapped for placeholders</span></li>
+        <li data-stage="route"><b>Route</b><span>Sensitivity decides where the task runs</span></li>
+        <li data-stage="generate"><b>Generate</b><span>Hybrid inference: device or cloud</span></li>
+        <li data-stage="restore"><b>Restore</b><span>Real values put back, locally</span></li>
+      </ol>
+      <div class="verdict" id="verdict" hidden>
+        <div class="level" id="level"></div>
+        <p id="verdict-reason"></p>
+      </div>
+      <div class="payload-wrap">
+        <h3>Masked text</h3>
+        <pre class="payload" id="masked"><span class="empty">The masked version of your text appears here.</span></pre>
+      </div>
+      <details class="vault" id="vault-box" hidden>
+        <summary><span id="vault-count">0</span> values held in the vault on this device</summary>
+        <table><thead><tr><th scope="col">Placeholder</th><th scope="col">Found by</th><th scope="col">Real value</th></tr></thead><tbody id="vault"></tbody></table>
+      </details>
+    </section>
+
+    <!-- Outside: cloud -->
+    <section class="zone cloud" aria-labelledby="h-cloud">
+      <h2 id="h-cloud"><span class="side">Outside</span> Cloud</h2>
+      <p class="cloud-state" id="cloud-state">Nothing has been sent.</p>
+      <div class="door" id="door" hidden><span>Outer door shut</span></div>
+      <pre class="payload outbound" id="outbound" hidden></pre>
+      <div class="leak" id="leak" hidden></div>
+    </section>
+
+    <!-- Answer, restored locally -->
+    <section class="zone answer" aria-labelledby="h-answer">
+      <div class="answer-head">
+        <h2 id="h-answer">Answer</h2>
+        <div class="answer-tools">
+          <label class="toggle"><input type="checkbox" id="show-raw"> Show what the model wrote</label>
+          <button id="btn-copy" class="btn ghost small" type="button" disabled>Copy</button>
+        </div>
+      </div>
+      <div class="answer-body" id="answer" aria-live="polite"><p class="empty">Restored answers appear here, with the values Airlock put back underlined.</p></div>
+    </section>
+
+    <!-- Receipt -->
+    <section class="zone receipt" aria-labelledby="h-receipt">
+      <h2 id="h-receipt">Exposure receipt</h2>
+      <dl id="receipt"><div class="empty">Each run prints a receipt of what left this device.</div></dl>
+      <div class="session" id="session">
+        <div><strong id="s-protected">0</strong><span>values protected</span></div>
+        <div><strong id="s-device">0</strong><span>runs on device</span></div>
+        <div><strong id="s-cloud">0</strong><span>runs in cloud</span></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    Built with Firebase AI Logic hybrid inference, Gemini Nano 4 in Chrome, App Check and Remote Config. The vault lives in this tab's memory and is cleared on reload.
+  </footer>
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>
