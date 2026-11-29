@@ -380,6 +380,13 @@ async function run() {
       return false;
     }
     const modeLabel = { ONLY_ON_DEVICE: 'Device only', PREFER_ON_DEVICE: 'Prefer device', PREFER_IN_CLOUD: 'Prefer cloud' }[decision.mode];
+    if (decision.mode === 'ONLY_ON_DEVICE') {
+      chamber.dataset.outer = 'sealed';
+      $('door').hidden = false;
+      $('cloud-state').textContent = 'Sealed. This task runs on Gemini Nano, and nothing will leave this device.';
+    } else {
+      $('cloud-state').textContent = 'Waiting for the model. If the cloud answers, you will see exactly what it received.';
+    }
     stage('route', 'done', decision.mode === 'ONLY_ON_DEVICE' ? 'on-device' : 'in-cloud', modeLabel);
 
     // 4. Generate --------------------------------------------------------

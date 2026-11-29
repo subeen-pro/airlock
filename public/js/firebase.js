@@ -5,7 +5,7 @@ import { initializeAppCheck, ReCaptchaV3Provider, ReCaptchaEnterpriseProvider } 
 import { getAI, getGenerativeModel, GoogleAIBackend, InferenceMode, Schema } from 'firebase/ai';
 import { getRemoteConfig, fetchAndActivate, getValue } from 'firebase/remote-config';
 import { FIREBASE_CONFIG, APP_CHECK } from './config.js';
-import { ENTITY_TYPES, LEVELS } from './shield.js';
+import { LEVELS } from './shield.js';
 
 let app;
 let ai;        // App Check protected: every model that may reach the cloud
@@ -134,43 +134,31 @@ export async function warmDevice(model) {
 
 // ---------------------------------------------------------------- scanning
 
-const ENTITY_SCHEMA = Schema.object({
-  properties: {
-    text: Schema.string(),
-    type: Schema.enumString({ enum: ENTITY_TYPES }),
-  },
-});
+// Rules already catch emails, phones, cards, keys and IPs, so Gemini Nano only
+// extracts what rules cannot. Short string arrays keep constrained decoding fast.
+const LIST = () => Schema.array({ items: Schema.string() });
+const SCAN_FIELDS = {
+  sensitivity: Schema.enumString({ enum: LEVELS }),
+  people: LIST(),
+  addresses: LIST(),
+  orgs: LIST(),
+  ids: LIST(),
+};
+const SCAN_SCHEMA = Schema.object({ properties: SCAN_FIELDS });
 
-const SCAN_SCHEMA = Schema.object({
-  properties: {
-    sensitivity: Schema.enumString({ enum: LEVELS }),
-    reason: Schema.string(),
-    entities: Schema.array({ items: ENTITY_SCHEMA }),
-  },
-});
+const SCAN_RULES = `You are a privacy scanner running on the user's computer.
+Copy from TEXT, exactly as written: people's names, street addresses, company or customer names, and account, order, employee or ticket IDs.
+Rate the sensitivity: PUBLIC (nothing sensitive), INTERNAL (names or work details), CONFIDENTIAL (personal, financial or HR data), SECRET (passwords, keys, tokens or credentials).`;
 
-const IMAGE_SCHEMA = Schema.object({
-  properties: {
-    transcript: Schema.string(),
-    sensitivity: Schema.enumString({ enum: LEVELS }),
-    reason: Schema.string(),
-    entities: Schema.array({ items: ENTITY_SCHEMA }),
-  },
-});
+const FIELD_TYPES = { people: 'PERSON', addresses: 'ADDRESS', orgs: 'ORG', ids: 'ID' };
 
-const SCAN_RULES = `You are a data-loss-prevention scanner that runs locally on the user's computer.
-List every sensitive value that must not be sent to a third-party AI service:
-people's names, email addresses, phone numbers, street addresses, confidential customer or company names,
-account / order / employee / ticket IDs, card or bank numbers, passwords, API keys, tokens, connection strings,
-internal hostnames and IP addresses, health information, and dates of birth.
-Copy each value exactly as it appears, character for character. Short identifiers only, never whole sentences.
-Do not list generic words such as "customer" or "team".
-Then rate the overall sensitivity:
-PUBLIC: nothing sensitive.
-INTERNAL: names or ordinary work details.
-CONFIDENTIAL: personal data of customers or employees, financial data, HR or performance matters.
-SECRET: credentials, keys, passwords, tokens, or anything that grants system access.
-Give a one-sentence reason.`;
+function toEntities(data) {
+  const out = [];
+  for (const [field, type] of Object.entries(FIELD_TYPES)) {
+    for (const text of data?.[field] || []) if (typeof text === 'string') out.push({ text, type });
+  }
+  return out;
+}
 
 function parseJSON(raw) {
   const s = String(raw || '').replace(/```(?:json)?/gi, '');
@@ -204,35 +192,39 @@ export async function scanTextOnDevice(text) {
     onDeviceParams: { createOptions: TEXT_IO, promptOptions: { responseConstraint: SCAN_SCHEMA } },
   });
   await warmDevice(model);
-  const merged = { sensitivity: 'PUBLIC', reasons: [], entities: [], source: 'ON_DEVICE' };
+  const merged = { sensitivity: 'PUBLIC', entities: [], source: 'ON_DEVICE' };
   for (const part of chunk(text)) {
-    const result = await model.generateContent(`${SCAN_RULES}\n\nTEXT:\n"""\n${part}\n"""`);
+    const result = await model.generateContent(`${SCAN_RULES}\nTEXT:\n${part}`);
     const data = parseJSON(result.response.text());
     if (LEVELS.indexOf(data.sensitivity) > LEVELS.indexOf(merged.sensitivity)) merged.sensitivity = data.sensitivity;
-    if (data.reason) merged.reasons.push(data.reason);
-    merged.entities.push(...(data.entities || []));
+    merged.entities.push(...toEntities(data));
     merged.source = result.response.inferenceSource || merged.source;
   }
-  return { ...merged, reason: merged.reasons[0] || '' };
+  return merged;
 }
 
-/** Read a screenshot with Gemini Nano (multimodal). The image never leaves. */
+/**
+ * Read a screenshot with Gemini Nano (multimodal). The image never leaves.
+ * Step 1 transcribes freely (fast); step 2 runs the same text scan on it.
+ */
 export async function scanImageOnDevice(base64, mimeType) {
-  const model = getGenerativeModel(aiDevice, {
+  const reader = getGenerativeModel(aiDevice, {
     mode: InferenceMode.ONLY_ON_DEVICE,
     onDeviceParams: {
       createOptions: {
         expectedInputs: [{ type: 'text', languages: LANG }, { type: 'image' }],
         expectedOutputs: [{ type: 'text', languages: LANG }],
       },
-      promptOptions: { responseConstraint: IMAGE_SCHEMA },
     },
   });
-  await warmDevice(model);
-  const prompt = `${SCAN_RULES}\n\nFirst transcribe all readable text in the screenshot into "transcript", keeping line breaks. Then scan the transcript.`;
-  const result = await model.generateContent([prompt, { inlineData: { mimeType, data: base64 } }]);
-  const data = parseJSON(result.response.text());
-  return { ...data, source: result.response.inferenceSource || 'ON_DEVICE' };
+  await warmDevice(reader);
+  const result = await reader.generateContent([
+    'Transcribe every readable message in this screenshot exactly. Put each message on its own line: the sender\'s name, a colon, then the message text. Output only the transcript.',
+    { inlineData: { mimeType, data: base64 } },
+  ]);
+  const transcript = result.response.text().replace(/```[a-z]*\n?/gi, '').trim();
+  const scan = await scanTextOnDevice(transcript);
+  return { ...scan, transcript };
 }
 
 // ---------------------------------------------------------------- task
