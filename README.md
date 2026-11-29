@@ -35,15 +35,16 @@ Firebase products used:
 2. **Gemini Nano** catches what rules can't: people's names, street addresses, customer IDs, organization names.
 3. **Model entities are verified**: anything Nano reports that doesn't literally appear in the input is discarded, so a hallucination can't inject text into the payload.
 4. **Leak check before sending**: if any real value survives masking (including in the instruction you typed), the request is stopped.
-5. **The vault lives only in memory** and is cleared when the tab reloads. Nothing is written to storage or a database.
-6. **Graceful reach**: in browsers without Gemini Nano, text runs with the rule-based shield and masked cloud inference (an admin can turn this off with `allow_lite_shield=false`). Screenshots and `SECRET` content are refused rather than uploaded.
+5. **Device-only calls skip the network entirely.** `ONLY_ON_DEVICE` models run on a second Firebase app instance without App Check, because they never reach Google's servers. Every model that can reach the cloud uses the App Check protected instance (reCAPTCHA Enterprise).
+6. **The vault lives only in memory** and is cleared when the tab reloads. Nothing is written to storage or a database.
+7. **Graceful reach**: in browsers without Gemini Nano, text runs with the rule-based shield and masked cloud inference (an admin can turn this off with `allow_lite_shield=false`). Screenshots and `SECRET` content are refused rather than uploaded.
 
 ## Live demo
 
 - GitHub Pages (deployed by `.github/workflows/pages.yml` on every push): https://subeen-pro.github.io/airlock/
 - Guided tour with captions: add `?tour` to the URL.
 
-The Firebase project `airlock-hybrid-84817` is already configured in `public/js/config.js`. Its App Check debug token is for hackathon judging only and will be revoked after judging.
+The Firebase project `airlock-hybrid-84817` is already configured in `public/js/config.js`, with App Check enforced through reCAPTCHA Enterprise. No secrets are committed: the web config and reCAPTCHA site key are public identifiers.
 
 ## Run it
 
