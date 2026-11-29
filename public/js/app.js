@@ -40,10 +40,25 @@ function toast(msg) {
   toastTimer = setTimeout(() => { t.hidden = true; }, 4200);
 }
 
+const STAGE_VERB = { scan: 'Scanning', mask: 'Masking', route: 'Routing', generate: 'Generating', restore: 'Restoring' };
+let stageTimer = null;
+
 function stage(name, st, whereClass, whereText) {
   const li = document.querySelector(`[data-stage="${name}"]`);
   li.dataset.state = st;
   li.querySelector('.where')?.remove();
+  clearInterval(stageTimer);
+  if (st === 'active') {
+    // Live elapsed time, so a slow on-device step never looks frozen.
+    const tag = document.createElement('span');
+    tag.className = 'where rules';
+    li.append(tag);
+    const t0 = performance.now();
+    const tick = () => { tag.textContent = `${STAGE_VERB[name]} ${Math.floor((performance.now() - t0) / 1000)}s`; };
+    tick();
+    stageTimer = setInterval(tick, 500);
+    return;
+  }
   if (whereText) {
     const tag = document.createElement('span');
     tag.className = `where ${whereClass}`;
@@ -53,6 +68,7 @@ function stage(name, st, whereClass, whereText) {
 }
 
 function resetStages() {
+  clearInterval(stageTimer);
   document.querySelectorAll('.stages li').forEach((li) => {
     delete li.dataset.state;
     li.querySelector('.where')?.remove();
@@ -159,7 +175,7 @@ function friendlyError(err) {
 }
 
 function buildPrompt({ sendRaw, instruction, body }) {
-  const style = 'Answer in plain text without Markdown headings or bold. Bullet points may start with "- ".';
+  const style = 'Answer in plain text without Markdown headings or bold, in under 150 words. Bullet points may start with "- ".';
   if (sendRaw) {
     return `You are a helpful assistant. ${style}\n\nTASK: ${instruction}\n\nINPUT:\n"""\n${body}\n"""`;
   }

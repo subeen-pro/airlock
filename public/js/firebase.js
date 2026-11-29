@@ -8,7 +8,8 @@ import { FIREBASE_CONFIG, APP_CHECK } from './config.js';
 import { ENTITY_TYPES, LEVELS } from './shield.js';
 
 let app;
-let ai;
+let ai;        // App Check protected: every model that may reach the cloud
+let aiDevice;  // device-only models: never send a network request
 
 const LANG = ['en'];
 const TEXT_IO = {
@@ -47,6 +48,12 @@ export function initFirebase() {
   initializeAppCheck(app, { provider, isTokenAutoRefreshEnabled: true });
 
   ai = getAI(app, { backend: new GoogleAIBackend() });
+
+  // ONLY_ON_DEVICE calls never reach Google's servers, so they run on a second
+  // app instance without App Check. That keeps the scanner and sealed tasks
+  // working offline, or while an App Check token is being refreshed.
+  const deviceApp = initializeApp(FIREBASE_CONFIG, 'airlock-device-only');
+  aiDevice = getAI(deviceApp, { backend: new GoogleAIBackend() });
   return app;
 }
 
@@ -99,7 +106,7 @@ export async function deviceAvailability() {
  * Uses Firebase AI Logic's initializeDeviceModel when present.
  */
 export async function prepareDeviceModel(onProgress = () => {}) {
-  const model = getGenerativeModel(ai, { mode: InferenceMode.PREFER_ON_DEVICE, onDeviceParams: { createOptions: TEXT_IO } });
+  const model = getGenerativeModel(aiDevice, { mode: InferenceMode.ONLY_ON_DEVICE, onDeviceParams: { createOptions: TEXT_IO } });
   if (typeof model.initializeDeviceModel === 'function') {
     await model.initializeDeviceModel((fraction) => onProgress(Number(fraction) || 0));
   } else if ('LanguageModel' in self) {
@@ -192,7 +199,7 @@ function chunk(text, size = 3000) {
  * data, so it must never fall back to the cloud.
  */
 export async function scanTextOnDevice(text) {
-  const model = getGenerativeModel(ai, {
+  const model = getGenerativeModel(aiDevice, {
     mode: InferenceMode.ONLY_ON_DEVICE,
     onDeviceParams: { createOptions: TEXT_IO, promptOptions: { responseConstraint: SCAN_SCHEMA } },
   });
@@ -211,7 +218,7 @@ export async function scanTextOnDevice(text) {
 
 /** Read a screenshot with Gemini Nano (multimodal). The image never leaves. */
 export async function scanImageOnDevice(base64, mimeType) {
-  const model = getGenerativeModel(ai, {
+  const model = getGenerativeModel(aiDevice, {
     mode: InferenceMode.ONLY_ON_DEVICE,
     onDeviceParams: {
       createOptions: {
@@ -244,7 +251,7 @@ export function taskModel(modeName, policy = DEFAULT_POLICY) {
       generationConfig: { temperature: 0.4, maxOutputTokens: 1200 },
     };
   }
-  return getGenerativeModel(ai, params);
+  return getGenerativeModel(modeName === 'ONLY_ON_DEVICE' ? aiDevice : ai, params);
 }
 
 /** Stream a task; falls back to a single call if streaming is unavailable. */
